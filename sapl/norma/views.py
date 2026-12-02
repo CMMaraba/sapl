@@ -424,10 +424,13 @@ class NormaCrud(Crud):
         @transaction.atomic
         def form_valid(self, form):
             norma_antiga = NormaJuridica.objects.select_for_update().get(pk=self.kwargs['pk'])
-            if form.cleaned_data.get('observacao_base') != self._observation_token(norma_antiga):
+            current_token = self._observation_token(norma_antiga)
+            if form.cleaned_data.get('observacao_base') != current_token:
+                form.data = form.data.copy()
+                form.data['observacao_base'] = current_token
                 form.add_error('observacao', _(
                     'A Observação mudou enquanto este formulário estava aberto. '
-                    'Compare suas alterações com o texto atual da ficha: %(atual)s'
+                    'Compare com o texto atual da ficha e salve novamente após conciliar: %(atual)s'
                 ) % {'atual': norma_antiga.observacao or _('(vazia)')})
                 return self.form_invalid(form)
 

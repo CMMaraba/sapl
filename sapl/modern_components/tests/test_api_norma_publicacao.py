@@ -61,7 +61,7 @@ def test_append_recognizes_authenticated_readable_link_equivalents():
 
 
 @pytest.mark.django_db
-def test_old_norma_form_preserves_link_and_offers_reconciliation(monkeypatch):
+def test_old_norma_form_preserves_link_and_offers_reconciliation(monkeypatch, client):
     from django.test import RequestFactory
 
     from sapl.norma.forms import NormaJuridicaForm
@@ -96,3 +96,15 @@ def test_old_norma_form_preserves_link_and_offers_reconciliation(monkeypatch):
     assert current in stale.errors['observacao'][0]
     norma.refresh_from_db()
     assert norma.observacao == current
+
+    refreshed_token = stale['observacao_base'].value()
+    assert refreshed_token != token
+    assert refreshed_token == view._observation_token(norma)
+    reconciled = f'{current}\nMinha edição ainda não salva'
+    client.force_login(editor)
+    outcome = client.post(f'/norma/{norma.pk}/edit', {
+        **stale.data, 'observacao_base': refreshed_token, 'observacao': reconciled,
+    })
+    assert outcome.status_code == 302, outcome.content[:300]
+    norma.refresh_from_db()
+    assert norma.observacao == reconciled
