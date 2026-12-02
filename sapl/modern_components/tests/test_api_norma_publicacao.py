@@ -42,6 +42,13 @@ def test_append_publication_preserves_observation_and_needs_change_permission():
     norma.refresh_from_db()
     assert norma.data_ultima_atualizacao == updated
 
+    # A primeira resposta pode se perder. Uma retentativa nunca desfaz remoção humana.
+    NormaJuridica.objects.filter(pk=norma.pk).update(observacao=prefix)
+    assert client.patch(url, body, format='json').json()['status'] == 'removed'
+    norma.refresh_from_db()
+    assert norma.observacao == prefix
+    assert client.get('/api/norma/publicacaooficialanexada/').status_code == 404
+
 
 @pytest.mark.django_db
 def test_append_recognizes_authenticated_readable_link_equivalents():
@@ -51,3 +58,41 @@ def test_append_recognizes_authenticated_readable_link_equivalents():
     assert list(_publication_codes(f'(http://diariomunicipal.com.br/famep/materia/aabbccdd/{digest}/)')) == ['AABBCCDD']
     assert list(_publication_codes('https://elsewhere.invalid/?x=https://www.diariomunicipal.com.br/famep/materia/AABBCCDD')) == []
     assert list(_publication_codes('https://www.diariomunicipal.com.br/famep/materia/AABBCCDD.pdf')) == []
+
+
+@pytest.mark.django_db
+def test_old_norma_form_preserves_link_and_offers_reconciliation(monkeypatch):
+    from django.test import RequestFactory
+
+    from sapl.norma.forms import NormaJuridicaForm
+    from sapl.norma.views import NormaCrud
+
+    editor = get_user_model().objects.create_user(username='stale-form-editor')
+    editor.user_permissions.add(Permission.objects.get(content_type__app_label='norma', codename='change_normajuridica'))
+    kind = TipoNormaJuridica.objects.create(sigla='POP', descricao='Publicação de teste')
+    norma = NormaJuridica.objects.create(tipo=kind, numero='12', ano=2026, esfera_federacao='M',
+                                        data=date(2026, 1, 1), ementa='Ementa', observacao='Anotação')
+    view = NormaCrud.UpdateView()
+    view.kwargs = {'pk': norma.pk}
+    token = view._observation_token(norma)
+    current = 'Anotação\nPublicação oficial: https://www.diariomunicipal.com.br/famep/materia/1122AADD'
+    patch = APIClient()
+    patch.force_authenticate(user=editor)
+    result = patch.patch(f'/api/norma/normajuridica/{norma.pk}/anexar-publicacao-oficial/',
+                         {'provider': 'famep', 'codigo': '1122AADD'}, format='json')
+    assert result.status_code == 200, result.content
+
+    form = NormaJuridicaForm({
+        'tipo': kind.pk, 'numero': '12', 'ano': '2026', 'data': '2026-01-01',
+        'esfera_federacao': 'M', 'ementa': 'Ementa', 'observacao': 'Minha edição ainda não salva',
+        'observacao_base': token,
+    }, instance=norma)
+    assert form.is_valid(), form.errors
+    request = RequestFactory().post(f'/norma/{norma.pk}/edit')
+    request.user = editor
+    view.request = request
+    monkeypatch.setattr(view, 'form_invalid', lambda invalid_form: invalid_form)
+    stale = view.form_valid(form)
+    assert current in stale.errors['observacao'][0]
+    norma.refresh_from_db()
+    assert norma.observacao == current

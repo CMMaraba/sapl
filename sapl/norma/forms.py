@@ -171,6 +171,8 @@ class NormaFilterSet(django_filters.FilterSet):
 
 class NormaJuridicaForm(FileFieldCheckMixin, ModelForm):
 
+    observacao_base = forms.CharField(widget=forms.HiddenInput, required=False)
+
     # Campos de MateriaLegislativa
     tipo_materia = forms.ModelChoiceField(
         label='Matéria',

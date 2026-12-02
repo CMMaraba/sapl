@@ -532,3 +532,16 @@ class AnexoNormaJuridica(models.Model):
             anexo_arquivo.delete(save=False)
 
         return result
+
+
+class PublicacaoOficialAnexada(models.Model):
+    norma = models.ForeignKey(NormaJuridica, on_delete=models.CASCADE, related_name='+')
+    provedor = models.CharField(max_length=16)
+    codigo = models.CharField(max_length=8)
+    registrada_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(fields=['norma', 'provedor', 'codigo'], name='norma_publicacao_oficial_unica'),
+        ]

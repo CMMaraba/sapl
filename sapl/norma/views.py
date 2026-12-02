@@ -5,6 +5,7 @@ import re
 from sapl.modern_components.timezones import localize_legacy
 from django.contrib.auth.mixins import PermissionRequiredMixin
 from django.core.exceptions import ObjectDoesNotExist
+from django.db import transaction
 from django.db.models import Q
 from django.http import HttpResponse, JsonResponse
 from django.http.response import HttpResponseRedirect
@@ -13,6 +14,7 @@ from django.template import loader
 from django.urls import reverse
 from django.urls.base import reverse_lazy
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 from django.utils.encoding import force_str
 from django.utils.translation import gettext_lazy as _
 from django.views.generic import TemplateView, UpdateView
@@ -403,8 +405,13 @@ class NormaCrud(Crud):
 
         layout_key = 'NormaJuridicaCreate'
 
+        @staticmethod
+        def _observation_token(norma):
+            return salted_hmac('sapl.norma.observacao', f'{norma.pk}:{norma.observacao or ""}').hexdigest()
+
         def get_initial(self):
             initial = super().get_initial()
+            initial['observacao_base'] = self._observation_token(self.object)
             norma = NormaJuridica.objects.select_related(
                 "materia").get(id=self.kwargs['pk'])
             if norma.materia:
@@ -414,8 +421,15 @@ class NormaCrud(Crud):
                 initial['esfera_federacao'] = norma.esfera_federacao
             return initial
 
+        @transaction.atomic
         def form_valid(self, form):
-            norma_antiga = NormaJuridica.objects.get(pk=self.kwargs['pk'])
+            norma_antiga = NormaJuridica.objects.select_for_update().get(pk=self.kwargs['pk'])
+            if form.cleaned_data.get('observacao_base') != self._observation_token(norma_antiga):
+                form.add_error('observacao', _(
+                    'A Observação mudou enquanto este formulário estava aberto. '
+                    'Compare suas alterações com o texto atual da ficha: %(atual)s'
+                ) % {'atual': norma_antiga.observacao or _('(vazia)')})
+                return self.form_invalid(form)
 
             # Feito desta forma para que sejam materializados os assuntos
             # antigos
