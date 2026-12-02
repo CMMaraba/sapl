@@ -413,6 +413,9 @@ def signed_files_extraction_function(sender, instance, **kwargs):
         return fields
 
     FIELDFILE_NAME = filefield_from_model(instance)
+    update_fields = kwargs.get('update_fields')
+    if update_fields is not None:
+        FIELDFILE_NAME = tuple(name for name in FIELDFILE_NAME if name in update_fields)
 
     if not FIELDFILE_NAME:
         return
